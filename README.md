@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source srcset="media/greenhouse-banner.webp" type="image/webp">
+    <img src="media/greenhouse-banner.gif" alt="Hand-drawn animation: a plant wilts in a sun-baked greenhouse until the STM32 controller clicks the fan on, the temperature drops and the plant perks up and blooms" width="800">
+  </picture>
+</p>
+
 # Smart Greenhouse System
 
 Firmware for an **STM32F303RE** smart greenhouse monitor and controller, configured with STM32CubeMX/CubeIDE.
