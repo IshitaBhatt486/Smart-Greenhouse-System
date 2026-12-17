@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 #include "../../ECUAL/LCD16X2/LCD16X2.h"
+#include "greenhouse.h"
 
 /* USER CODE END Includes */
 
@@ -52,11 +53,14 @@ int light_threshold=1200;
 
 int airQ;
 int temperature;
-int hum1, hum2, temp1, temp2, sumMQ, checkMQ;
 int temp_Celsius, temp_Fahrenheit, Humidity;
 int ldr_val;
 
-int pMillis, cMillis;
+uint8_t dht_raw[5];
+dht22_reading_t climate;
+filter_t air_filter, light_filter;
+alert_t air_alert, light_alert, temp_alert;
+int dht_failures;
 
 /* USER CODE END PV */
 
@@ -265,91 +269,44 @@ int main(void)
 		HAL_ADC_Start(&hadc1);
 		HAL_ADC_Start(&hadc3);
 
-		DHT22_Start();
+		uint8_t presence = DHT22_Start();
 
 //MQ-135
-		airQ = HAL_ADC_GetValue(&hadc1);
+		airQ = filter_add(&air_filter, HAL_ADC_GetValue(&hadc1));
+		HAL_GPIO_WritePin(GPIOA, GPIO_PIN_10,
+			alert_update(&air_alert, airQ, airQ_threshold, AIR_MARGIN) ? GPIO_PIN_SET : GPIO_PIN_RESET);
 
-		if(airQ>airQ_threshold) {
-			HAL_GPIO_WritePin(GPIOA, GPIO_PIN_10, GPIO_PIN_SET);
-		}
-		else {
-			HAL_GPIO_WritePin(GPIOA, GPIO_PIN_10, GPIO_PIN_RESET);
-		}
-//DHT22
+//DHT22: one read per loop, because the sensor needs 2 s between readings
 
-		hum1 = DHT22_Read();
-		hum2 = DHT22_Read();
-		temp1 = DHT22_Read();
-		temp2 = DHT22_Read();
-		sumMQ = DHT22_Read();
-		checkMQ = hum1 + hum2 + temp1 + temp2;
+		for (int i = 0; i < 5; i++) dht_raw[i] = presence == 1 ? DHT22_Read() : 0;
 
-		if (checkMQ == sumMQ)
+		if (presence == 1 && dht22_decode(dht_raw, &climate))
 		{
-			if (temp1>127)
-			{
-				temp_Celsius = temp2/10*(-1);
-			}
-			else
-			{
-				temp_Celsius = ((temp1<<8)|temp2)/10;
-			}
-
-			temp_Fahrenheit = temp_Celsius * 9/5 + 32;
-
-			if(temp_Celsius > temp_threshold) {
-				HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8, GPIO_PIN_SET);
-			}
-			else {
-				HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8, GPIO_PIN_RESET);
-			}
-
-			Humidity = (float) ((hum1<<8)|hum2)/10;
-		}
-
-//debug block- dht-22
-
- 	uint8_t presence = DHT22_Start();
-
-		if(presence == 1)
-		{
-// Sensor Responded! Now read.
-			hum1 = DHT22_Read();
-			hum2 = DHT22_Read();
-			temp1 = DHT22_Read();
-			temp2 = DHT22_Read();
-			sumMQ = DHT22_Read();
-
-// Calculate
-			checkMQ = hum1 + hum2 + temp1 + temp2;
-
-// Combine bytes
-
-			Humidity = (float)((hum1<<8)|hum2)/10;
-			if (temp1>127) temp_Celsius = temp2/10*(-1);
-			else temp_Celsius = ((temp1<<8)|temp2)/10;
-
+			dht_failures = 0;
+			temp_Celsius = climate.temp_tenths / 10;
+			temp_Fahrenheit = (climate.temp_tenths * 9 / 5 + 320) / 10;
+			Humidity = climate.hum_tenths / 10;
+			alert_update(&temp_alert, climate.temp_tenths, temp_threshold * 10 + 9, TEMP_MARGIN);
 			printf("Sensor Status: OK | Hum: %d %% | Temp: %d C\r\n", Humidity, temp_Celsius);
 		}
-
 		else
 		{
+			dht_failures++;
 			printf("Sensor Status: ERROR. (Response: %d)\r\n", presence);
 		}
 
-		HAL_Delay(500); // Read every 2 seconds (DHT22 is slow)
+// a sensor that has gone quiet raises the alert too, instead of freezing the last state
+
+		HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8,
+			(temp_alert.on || dht_failures >= DHT_MAX_FAILURES) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+
+		HAL_Delay(500);
 
 //ldr
 
- 	ldr_val = HAL_ADC_GetValue(&hadc3);
-
-		if(ldr_val > light_threshold) {
-			HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9, GPIO_PIN_SET);
-		}
-		else {
-			HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9, GPIO_PIN_RESET);
-		}
+		ldr_val = filter_add(&light_filter, HAL_ADC_GetValue(&hadc3));
+		HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9,
+			alert_update(&light_alert, ldr_val, light_threshold, LIGHT_MARGIN) ? GPIO_PIN_SET : GPIO_PIN_RESET);
 
 //print-serial monitor
 
