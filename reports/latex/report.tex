@@ -1,0 +1,316 @@
+% Greenhouse monitoring system: report source, rebuilt from Report_SmartGreenhouseSystem.pdf.
+% Build:  latexmk -pdf report.tex      (or upload this folder to Overleaf)
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{textcomp}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+\newcommand{\degC}{\ensuremath{^{\circ}\mathrm{C}}}
+\newcommand{\ohm}{\ensuremath{\Omega}}
+\newcommand{\mq}{MQ-135}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\lstset{language=C, basicstyle=\ttfamily\footnotesize, keywordstyle=\color{blue!60!black},
+  commentstyle=\color{green!40!black}, breaklines=true, columns=fullflexible, frame=single, tabsize=2}
+
+\begin{document}
+
+\title{Design and Implementation of a Greenhouse Monitoring System Using STM32F303}
+
+\author{\IEEEauthorblockN{Sonakshi Agarwal, Karanam Avijith, Ishita Bhatt, Arjun Bose,\\
+Sarah Chhabra, D.J. Ciranthan and Laasya Madhuri Dasari}
+\IEEEauthorblockA{Shiv Nadar University}}
+
+\maketitle
+
+\begin{abstract}
+This paper presents the design and development of a greenhouse monitoring system built around the
+STM32F303 microcontroller. The system integrates an LDR for light intensity, a DHT22 for temperature
+and humidity, and an \mq{} for air quality. Readings are shown in real time on an LCD module, and
+separate outputs warn when a value leaves its range. The work covers sensor interfacing,
+hardware--software co-design and reliability. The firmware was also tested on a PC against a simulated
+board, which exposed and removed a checksum fault that had discarded 65\% of the valid readings.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Greenhouse monitoring, STM32F303, LDR, DHT22, MQ-135, embedded systems, environmental sensors.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Environmental monitoring plays a crucial role in modern agriculture, especially inside greenhouses,
+where conditions must stay within narrow ranges for good growth. Temperature, humidity, light and air
+quality directly influence photosynthesis, nutrient uptake and plant health.
+
+The objective of this project is a compact, reliable and low-cost monitoring system using the STM32F303.
+By combining several sensors and showing live data on an LCD, it lets growers follow the key variables
+without manual measurements, which reduces human error and keeps monitoring consistent through the day.
+
+Unlike large automated platforms, this project focuses on measuring, reporting and warning rather than on
+closed-loop control. That makes it suitable for research, small greenhouses and teaching.
+
+\section{Requirements}
+\begin{itemize}
+  \item \textbf{Accurate sensing:} readings precise enough to show meaningful changes.
+  \item \textbf{Real-time performance:} acquisition and display fast enough to notice deviations in time.
+  \item \textbf{Reliability:} long operation without resets, also when conditions fluctuate.
+  \item \textbf{Scalability:} more sensors without a major redesign.
+  \item \textbf{Ease of use:} little technical knowledge needed for daily operation.
+  \item \textbf{Power efficiency:} suitable for long deployments.
+  \item \textbf{Clear output:} all values in readable form on the LCD.
+\end{itemize}
+The inputs are the DHT22 (temperature and humidity), the LDR (light) and the \mq{} (air quality). The
+output is processed, readable data on a $16\times2$ LCD.
+
+\section{Why the STM32F303}
+\begin{itemize}
+  \item \textbf{12-bit ADCs} for stable LDR and \mq{} readings, one per analog sensor.
+  \item \textbf{Hardware FPU}, which speeds up the logarithmic models used in gas sensing.
+  \item \textbf{Timers} with the microsecond resolution that the DHT22 protocol needs.
+  \item \textbf{I\textsuperscript{2}C, SPI and USART} for more sensors and displays.
+  \item \textbf{Low-power modes} for continuous operation.
+\end{itemize}
+STM32CubeIDE provides peripheral configuration through STM32CubeMX, code generation, compilation and
+debugging over ST-Link.
+
+\section{Sensors and Measurement Formats}
+Tables~\ref{tab:dht}--\ref{tab:lcd} give the typical specifications.
+
+\begin{table}[!t]
+\caption{DHT22 (AM2302)}\label{tab:dht}
+\begin{tabularx}{\columnwidth}{@{}lL@{}}
+\toprule
+Parameter & Specification \\ \midrule
+Power supply & 3.3--6 V DC \\
+Output & Digital, single wire \\
+Range & 0--100\% RH; $-40$ to $80$\,\degC \\
+Accuracy & $\pm2$\% RH; $\pm0.5$\,\degC \\
+Resolution & 0.1\% RH; 0.1\,\degC \\
+Repeatability & $\pm1$\% RH; $\pm0.2$\,\degC \\
+Long-term stability & $\pm0.5$\% RH per year \\
+Sensing period & 2 s \\ \bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[!t]
+\caption{\mq{} gas sensor}\label{tab:mq}
+\begin{tabularx}{\columnwidth}{@{}lL@{}}
+\toprule
+Parameter & Specification \\ \midrule
+Type & Semiconductor \\
+Target gases & Ammonia, sulfide, benzene vapours, smoke \\
+Detection range & 10--1000 ppm \\
+Heater & $5.0\pm0.1$ V, $29\pm3$\,\ohm, at most 950 mW \\
+Preheat & At least 48 h \\ \bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[!t]
+\caption{LDR, typical characteristics}\label{tab:ldr}
+\begin{tabularx}{\columnwidth}{@{}lL@{}}
+\toprule
+Parameter & Value \\ \midrule
+Type & CdS photoresistor in a voltage divider \\
+Dark resistance & Typically in the M\ohm{} range \\
+Bright resistance & A few hundred ohms \\
+Response time & 10--200 ms \\
+Use & Relative brightness, not accurate lux \\ \bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[!t]
+\caption{$16\times2$ LCD, HD44780 compatible}\label{tab:lcd}
+\begin{tabularx}{\columnwidth}{@{}lL@{}}
+\toprule
+Parameter & Specification \\ \midrule
+Supply & 5 V typical \\
+Interface & 4-bit or 8-bit parallel, or I\textsuperscript{2}C with a PCF8574 backpack \\
+Contrast & VO pin with a potentiometer \\
+Commands & Standard: clear, home, shift \\ \bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{DHT22}
+After a start signal, the DHT22 (Fig.~\ref{fig:dht}) answers with 40 bits: 16 bits of humidity, 16 bits
+of temperature and an 8-bit checksum. Both values are in tenths, and the top bit of the temperature is its
+sign. With bytes $b_0\ldots b_4$:
+\begin{align}
+  \mathrm{RH} &= \frac{256\,b_0 + b_1}{10}\ \%, \\
+  |T| &= \frac{256\,(b_2 \bmod 128) + b_3}{10}\ \degC, \\
+  b_4 &= (b_0 + b_1 + b_2 + b_3) \bmod 256. \label{eq:sum}
+\end{align}
+A 0 is a high pulse of about 26--28~\textmu s and a 1 of about 70~\textmu s, so the pulse length must be
+measured with a timer.
+
+\begin{figure}[!t]\centering
+\includegraphics[width=0.85\columnwidth]{dht22-circuit}
+\caption{DHT22 circuit with its pull-up resistor.}\label{fig:dht}
+\end{figure}
+
+\subsection{\mq}
+The sensor's resistance falls as the gas concentration rises (Fig.~\ref{fig:mq}). The 12-bit ADC turns
+the output voltage into a number $N$ from 0 to 4095. With load resistor $R_L$, supply $V_c$ and ADC
+reference $V_{\mathrm{ref}}$,
+\begin{equation}
+  V = \frac{N}{4095}V_{\mathrm{ref}}, \qquad R_s = R_L\,\frac{V_c - V}{V}.
+\end{equation}
+Dividing by the resistance in clean air, $R_0$, gives a ratio that follows a power law
+$\mathrm{ppm} = a\,(R_s/R_0)^{b}$ from the datasheet curve. The firmware does not convert to ppm. It
+compares $N$ with a threshold, because without calibration only the trend is meaningful.
+
+\begin{figure}[!t]\centering
+\includegraphics[width=0.95\columnwidth]{mq135-circuit}
+\caption{\mq{} module circuit. Image: Codrey Electronics.}\label{fig:mq}
+\end{figure}
+
+\subsection{LDR}
+The LDR forms a voltage divider. Its resistance drops in bright light, which raises the ADC reading in our
+wiring. The response is nonlinear, so the value is used as relative brightness.
+
+\subsection{LCD}
+Numbers are converted to strings and sent one character at a time. The display cycles through the values.
+
+\section{System Overview}
+Three sensors, the microcontroller, the LCD and three status LEDs form the system.
+Fig.~\ref{fig:schematic} shows the complete circuit and Fig.~\ref{fig:flow} the program flow.
+
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.9\textwidth]{schematic}
+\caption{Complete schematic of the greenhouse monitoring system.}\label{fig:schematic}
+\end{figure*}
+
+\begin{figure}[!t]\centering
+\includegraphics[height=0.62\textheight,keepaspectratio]{flowchart}
+\caption{Program flow.}\label{fig:flow}
+\end{figure}
+
+\section{What the Plants Need}
+\textbf{Temperature.} Most greenhouse crops thrive at 20--30\,\degC. Cold slows enzymes; heat raises
+respiration losses and closes the stomata, which reduces CO\textsubscript{2} uptake.
+\textbf{Humidity} affects transpiration and nutrient uptake. Very humid air favours fungi and dry air
+speeds up water loss.
+\textbf{Light} drives photosynthesis. \textbf{Air quality} depends on CO\textsubscript{2}, volatile
+compounds and ammonia from fertilisers; the \mq{} cannot separate these gases, but a change shows when to
+ventilate. Table~\ref{tab:ideal} lists the targets.
+
+\begin{table}[!t]
+\caption{Target conditions}\label{tab:ideal}
+\begin{tabularx}{\columnwidth}{@{}lL@{}}
+\toprule
+Quantity & Target \\ \midrule
+Temperature & 22--28\,\degC{} by day, 15--20\,\degC{} at night \\
+Humidity & 50--70\% RH \\
+Air quality index & 0--50 optimal, up to 100 acceptable \\
+Light & 20\,000--60\,000 lux \\ \bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Challenges and Trade-offs}
+\begin{itemize}
+  \item \textbf{Noise and drift:} analog sensors need filtering and recalibration.
+  \item \textbf{Environment:} humidity corrodes contacts, so coatings and sealed cases help.
+  \item \textbf{Timing:} the DHT22 needs microseconds, and at least 2 s between readings.
+  \item \textbf{Power:} the \mq{} heater draws a high current, so grounding and decoupling matter.
+\end{itemize}
+\textbf{LDR or digital lux sensor:} the LDR is cheap but nonlinear; relative brightness is enough here.
+\textbf{\mq{} or NDIR CO\textsubscript{2} sensor:} NDIR is accurate but expensive.
+\textbf{STM32, Arduino or ESP32:} the STM32 offered the best combination of ADC quality, timing and power.
+
+\section{Firmware}
+After the peripherals are set up, the program repeats: read a sensor, check the reading, filter it, decide,
+set the outputs and update the display.
+
+\subsection{Checking and filtering}
+A reading is used only if its checksum~\eqref{eq:sum} is right and the values are physically possible for
+the sensor. The last $n$ valid values then pass a median filter, which removes single spikes completely,
+unlike an average.
+
+\subsection{Alerts with a margin}
+With threshold $\theta$ and margin $m$, the alert is
+\begin{equation}
+  s_k = \begin{cases}
+    1 & x_k > \theta \\
+    0 & x_k < \theta - m \\
+    s_{k-1} & \text{otherwise,}
+  \end{cases}
+\end{equation}
+so a value that hovers around $\theta$ does not switch the output again and again.
+
+\begin{lstlisting}[caption={The decision, from \texttt{ProjectFiles/greenhouse.c}}]
+bool alert_update(alert_t *a, int value,
+                  int threshold, int margin)
+{
+  if (value > threshold) a->on = true;
+  else if (value < threshold - margin) a->on = false;
+  return a->on;
+}
+\end{lstlisting}
+
+\section{Evaluation Without the Board}
+The real \texttt{main.c} is compiled for a PC and connected to a simulated board: a DHT22 that answers bit
+by bit with the datasheet's timing, two analog sensors and three outputs. Table~\ref{tab:results} compares
+the first firmware with the current one.
+
+\begin{table}[!t]
+\caption{Original and current firmware}\label{tab:results}
+\begin{tabularx}{\columnwidth}{@{}Lrr@{}}
+\toprule
+ & Original & Current \\ \midrule
+Valid readings ignored (20\,560 real room readings) & 65\% & \textbf{0\%} \\
+Temperature alert switches in a simulated week (ideal: 14) & 580 & \textbf{18} \\
+Temperature alert precision & \textbf{99.1\%} & 92.5\% \\
+Temperature alert recall & 99.7\% & \textbf{100\%} \\
+Alert when the sensor is unplugged & never & \textbf{11 s} \\ \bottomrule
+\end{tabularx}
+\end{table}
+
+The original compared the received checksum with the full sum instead of its last byte, which is right only
+when the sum stays below 256. The margin lowers precision, because an alert stays on a little longer, and in
+return the output stops flickering. The real readings come from the UCI occupancy dataset~\cite{uci}. The
+greenhouse week is a simple heat model, so it tests the logic and not the plants. Timing and wiring still
+need the real board.
+
+\begin{figure}[!t]\centering
+\includegraphics[width=\columnwidth]{firmware-test}
+\caption{Share of readings ignored and number of alert switches.}\label{fig:test}
+\end{figure}
+
+\section{Future Work: Temperature Control}
+The system could move from monitoring to control with a PID controller. With setpoint $T_{sp}$,
+\begin{gather}
+  e(t) = T_{sp} - T(t), \\
+  u(t) = K_p\,e(t) + K_i\int_0^t e(\tau)\,d\tau + K_d\,\frac{de(t)}{dt}.
+\end{gather}
+On the microcontroller, with sampling time $T_s$:
+\begin{align}
+  I[k] &= I[k-1] + e[k]\,T_s, \\
+  D[k] &= \frac{e[k]-e[k-1]}{T_s}, \\
+  u[k] &= K_p\,e[k] + K_i\,I[k] + K_d\,D[k].
+\end{align}
+The output sets a heater or fan through PWM and is limited to 0--100\%. While it is at a limit, $I$ must
+stop growing, or the controller overshoots. It needs a heater or fan, a MOSFET or relay driver, and a
+separate over-temperature cut-off. For tuning, raise $K_p$ until the response is clear, add $K_i$ to remove
+the remaining error, and use a small $K_d$ against overshoot.
+
+\section*{Acknowledgment}
+We thank Shiv Nadar University for its laboratory resources, and Prof. Rohit Sharma and Prof. Sonal Singhal
+for the opportunity to explore, learn and create this project.
+
+\begin{thebibliography}{00}
+\bibitem{rm} STMicroelectronics, ``STM32F303 Reference Manual,'' 2024.
+\bibitem{ds} STMicroelectronics, ``STM32F303xD/E Datasheet,'' 2024. \url{https://www.st.com/resource/en/datasheet/stm32f303re.pdf}
+\bibitem{dht} Aosong, ``DHT22 Datasheet,'' 2022. \url{https://cdn.sparkfun.com/assets/f/7/d/9/c/DHT22.pdf}
+\bibitem{winsen} Winsen, ``MQ-135 Technical Data,'' 2020.
+\bibitem{wiki} STMicroelectronics, ``STM32 MCU Wiki: getting started with ADC, TIM and I2C.'' \url{https://wiki.st.com/stm32mcu/wiki/Main_Page}
+\bibitem{ldr} Components101, ``LDR: working and datasheet.'' \url{https://components101.com/resistors/ldr-datasheet}
+\bibitem{el} Elprocus, ``MQ135 air quality sensor.'' \url{https://www.elprocus.com/mq135-air-quality-sensor/}
+\bibitem{hg} HomeGrail, ``Ideal greenhouse temperature and humidity.'' \url{https://homegrail.com/ideal-greenhouse-temperature-humidity/}
+\bibitem{uci} L. Candanedo, ``Occupancy Detection,'' UCI Machine Learning Repository, 2016. \url{https://doi.org/10.24432/C5X01N}
+\end{thebibliography}
+
+\end{document}
