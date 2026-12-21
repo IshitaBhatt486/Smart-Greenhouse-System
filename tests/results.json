@@ -1,0 +1,61 @@
+{
+  "real_readings": {
+    "count": 20560,
+    "ignored_by_original": 13366,
+    "ignored_share": 0.6501,
+    "original_display_correct": 1.0,
+    "current_display_correct": 1.0
+  },
+  "original": {
+    "temperature": {
+      "precision": 0.9906,
+      "recall": 0.9966,
+      "f1": 0.9936,
+      "switches": 580,
+      "ideal_switches": 14
+    },
+    "air": {
+      "precision": 0.981,
+      "recall": 0.9835,
+      "f1": 0.9823,
+      "switches": 5500,
+      "ideal_switches": 78
+    },
+    "light": {
+      "precision": 0.9864,
+      "recall": 0.9953,
+      "f1": 0.9908,
+      "switches": 1902,
+      "ideal_switches": 154
+    },
+    "wrong_display_share": 0.0073,
+    "unplugged_sensor_alert_after_s": null
+  },
+  "current": {
+    "temperature": {
+      "precision": 0.9248,
+      "recall": 1.0,
+      "f1": 0.9609,
+      "switches": 18,
+      "ideal_switches": 14
+    },
+    "air": {
+      "precision": 0.917,
+      "recall": 1.0,
+      "f1": 0.9567,
+      "switches": 14,
+      "ideal_switches": 78
+    },
+    "light": {
+      "precision": 0.9754,
+      "recall": 0.9998,
+      "f1": 0.9875,
+      "switches": 18,
+      "ideal_switches": 154
+    },
+    "wrong_display_share": 0.0,
+    "unplugged_sensor_alert_after_s": 10.6
+  },
+  "simulated_days": 7,
+  "loops": 171818
+}
